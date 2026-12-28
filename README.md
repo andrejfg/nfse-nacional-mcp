@@ -1,11 +1,12 @@
 # nfse-nacional-mcp
 
 Servidor MCP local para trabalhar com a **NFS-e nacional** conversando com o seu assistente:
-listar notas, copiar a do mês passado, emitir e cancelar. Usa o SDK
+criar uma nota respondendo a perguntas, copiar a do mês passado, listar, emitir e cancelar. Usa o SDK
 [`nfse-nacional`](https://github.com/andrejfg/gerador-nfse-nacional-bun).
 
 O certificado fica na sua máquina e só é usado na conexão com o governo. Os dados das notas
-passam pelo assistente que você usa.
+passam pelo assistente que você usa. Ao criar uma nota do zero, o CNPJ ou o CEP do cliente
+é consultado em serviços públicos (veja [Uso](#uso)).
 
 > **Aviso:** nota fiscal tem efeito tributário. Confira a prévia e, na dúvida, fale com o seu
 > contador. O software vem sem garantia (licença MIT) e não tem vínculo com o governo.
@@ -17,6 +18,7 @@ passam pelo assistente que você usa.
 | `listar_notas` | Notas emitidas e recebidas, inclusive as feitas no portal, com total e canceladas |
 | `baixar_nota` | XML, PDF e eventos de uma nota |
 | `consultar_municipio` | Adesão, serviços, alíquotas, regimes, benefício e retenções do município |
+| `preparar_nota` | Nota do zero, por perguntas e respostas, com prévia em PDF. Não emite |
 | `preparar_copia` | Rascunho e prévia em PDF a partir de uma nota existente. Não emite |
 | `emitir` | Emite um rascunho |
 | `cancelar_nota` | Cancela uma nota |
@@ -29,7 +31,7 @@ passam pelo assistente que você usa.
 - `NFSE_SEM_CONFIRMACAO=1` dispensa a confirmação. A partir daí, só a instrução dada ao
   assistente impede uma emissão indevida.
 - Repetir `emitir` com o mesmo rascunho não duplica a nota, mesmo se a conexão caiu.
-- `preparar_copia` avisa se o tomador já tem nota no mês.
+- As duas formas de preparar avisam se o tomador já tem nota no mês.
 
 ## Instalação
 
@@ -70,6 +72,17 @@ Nos demais, use o comando `node /caminho/nfse-nacional-mcp/server.mjs` com as me
 
 ## Uso
 
+> Quero emitir uma nota.
+
+O servidor devolve as perguntas em rodadas curtas: intenção, cliente, serviço, valor, cidade e
+impostos. Quando já existem notas, sugere cliente, valor, descrição, código e alíquota do
+Simples, e avisa sobre nota repetida, valor fora do habitual ou mês encerrado. Nada é
+preenchido sem a sua resposta.
+
+Para completar nome e endereço do cliente, o CNPJ é consultado na
+[BrasilAPI](https://brasilapi.com.br) e o CEP no [ViaCEP](https://viacep.com.br). Se elas
+falharem, o servidor pergunta.
+
 > Copia a nota 12 para este mês e testa em homologação.
 
 O assistente encontra a nota, mostra a prévia e emite em homologação, sem valor fiscal.
@@ -77,7 +90,9 @@ Aprovado o teste, peça a emissão em produção.
 
 ## Limitações
 
-- Só cria nota **a partir de outra** já emitida no padrão nacional.
+- Do zero, só para empresas do **Simples Nacional e MEI**, com cliente no Brasil e sem retenção
+  federal. Obras e eventos também não. Nesses casos, copie uma nota existente ou use o portal.
+- Código do serviço, alíquota e retenções são decisão sua: o servidor sugere, não garante.
 - Não muda só o valor quando a nota tem retenções ou descontos em reais: recusa e explica.
 - Deduções do layout 1.01 não existem no atual. `camposPerdidos` avisa; confira o imposto.
 

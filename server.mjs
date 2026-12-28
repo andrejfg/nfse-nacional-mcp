@@ -7,6 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { ContribuinteService, DanfePreviewFormat, DanfeService, TipoAmbiente, TipoEvento, camposPerdidos, formatDhEmissao, loadCertificate, parseNfseXml } from 'nfse-nacional'
 import { z } from 'zod'
+import { buscarCep, buscarEmpresa, entrevistar } from './entrevista.mjs'
 import { copiarNota, resumir } from './nota.mjs'
 
 const { NFSE_CERTIFICADO, NFSE_SENHA, NFSE_SENHA_ARQUIVO, NFSE_SEM_CONFIRMACAO } = process.env
@@ -33,20 +34,32 @@ function titular() {
 const danfe = new DanfeService()
 const arquivo = (id, ext) => join(PASTA, `${id}.${ext}`)
 
-async function listar({ competencia, papel, ambiente = 'producao' }) {
+async function listar({ competencia, papel, ambiente = 'producao' }, lidas) {
   const doc = titular()
-  const { notas } = await sefin(AMBIENTES[ambiente]).listarNotas()
+  const notas = lidas ?? (await sefin(AMBIENTES[ambiente]).listarNotas()).notas
   return notas.map((n) => resumir(n, doc)).filter((n) => (!competencia || n.competencia?.startsWith(competencia)) && (papel === 'todas' || n.papel === papel))
 }
 
 /** Notas válidas já emitidas para o mesmo tomador no mês. Falhar aqui não impede a prévia. */
-async function repetidas(inf) {
+async function repetidas(inf, lidas) {
   try {
     const doc = inf.tomador?.cnpj ?? inf.tomador?.cpf
-    const notas = await listar({ competencia: inf.dataCompetencia.slice(0, 7), papel: 'emitida' })
+    const notas = await listar({ competencia: inf.dataCompetencia.slice(0, 7), papel: 'emitida' }, lidas)
     return notas.filter((n) => !n.cancelada && n.docTomador === doc).map(({ chave, numero, competencia, valor }) => ({ chave, numero, competencia, valor }))
   } catch (e) {
     return `Não foi possível conferir: ${e.message}`
+  }
+}
+
+/** Grava o rascunho e devolve o que o usuário precisa conferir. */
+async function guardar(dps, ambiente, lidas) {
+  const rascunho = dps.infDps.numeroDps
+  writeFileSync(arquivo(rascunho, 'json'), JSON.stringify(dps))
+  const { prestador, tomador, servico, valores, tributacao, ibsCbs, substituicao, dataCompetencia } = dps.infDps
+  return {
+    rascunho, ambiente, dataCompetencia, prestador, tomador, servico, valores, tributacao, ibsCbs, substituicao,
+    jaEmitidasNoMes: await repetidas(dps.infDps, lidas),
+    previa: await pdf(arquivo(rascunho, 'previa.pdf'), () => danfe.previewFromDps(dps.infDps, { format: DanfePreviewFormat.Pdf })),
   }
 }
 
@@ -100,7 +113,9 @@ const responder = (fn) => async (args) => {
 const chaveNota = z.string().regex(/^\d{7}[0-9A-Z]{43}$/).describe('Chave de acesso da nota (50 posições)')
 const ambienteNota = z.enum(['homologacao', 'producao']).describe('homologacao = teste sem valor fiscal; producao = nota real')
 
-const server = new McpServer({ name: 'nfse-nacional', version: '0.1.0' })
+const server = new McpServer({ name: 'nfse-nacional', version: '0.2.0' }, {
+  instructions: `Notas fiscais de serviço do Brasil. Nota igual a uma anterior: preparar_copia. Nota nova, ou pedido vago como "quero emitir uma nota": preparar_nota, já na primeira mensagem, mesmo sem dados. Teste em homologacao antes de producao, salvo pedido em contrário.`,
+})
 
 server.registerTool('listar_notas', {
   description: 'Lista as NFS-e do titular do certificado, emitidas e recebidas, inclusive as feitas no portal. Uma nota recém-emitida pode demorar a aparecer.',
@@ -181,19 +196,55 @@ server.registerTool('preparar_copia', {
   if (!chave === !xml) throw new Error('Informe a chave ou o caminho do XML, um dos dois.')
   const original = xml ? readFileSync(xml, 'utf8') : await baixar(sefin(TipoAmbiente.Producao), chave)
   const dps = copiarNota(original, { ambiente: AMBIENTES[ambiente], ...mudancas })
-  const rascunho = dps.infDps.numeroDps
-  writeFileSync(arquivo(rascunho, 'json'), JSON.stringify(dps))
-  const { prestador, tomador, servico, valores, tributacao, ibsCbs, dataCompetencia } = dps.infDps
-  return {
-    rascunho, ambiente, dataCompetencia, prestador, tomador, servico, valores, tributacao, ibsCbs,
-    camposPerdidos: camposPerdidos(original),
-    jaEmitidasNoMes: await repetidas(dps.infDps),
-    previa: await pdf(arquivo(rascunho, 'previa.pdf'), () => danfe.previewFromDps(dps.infDps, { format: DanfePreviewFormat.Pdf })),
-  }
+  return { ...(await guardar(dps, ambiente)), camposPerdidos: camposPerdidos(original) }
+}))
+
+server.registerTool('preparar_nota', {
+  description: `Monta uma nota do ZERO por perguntas e respostas. NÃO emite. Chame logo, com o que o usuário já disse (pode ser nada): a resposta traz a próxima rodada de perguntas ou, quando não faltar nada, o rascunho com a prévia.
+Como conduzir:
+- Faça as perguntas da rodada numa mensagem só, em linguagem simples, com as opções e a sugestão de cada uma. Diga que dá para responder "pode usar as sugestões".
+- Chame de novo com TODAS as respostas acumuladas, não só as novas.
+- Nunca preencha sozinho o que o usuário não respondeu nem confirmou. Sugestão só vale depois do aceite. Não invente código de serviço, alíquota ou retenção.
+- Mostre os avisos. No fim, mostre resumo, prévia e jaEmitidasNoMes antes de chamar emitir.`,
+  inputSchema: {
+    ambiente: ambienteNota.default('homologacao'),
+    intencao: z.enum(['mensal', 'avulsa', 'corrigir', 'exterior']).optional(),
+    tomador: z.string().optional().describe('CNPJ ou CPF do cliente'),
+    tomador_nome: z.string().optional(),
+    tomador_cep: z.string().optional(),
+    tomador_logradouro: z.string().optional(),
+    tomador_numero: z.string().optional(),
+    tomador_complemento: z.string().optional(),
+    tomador_bairro: z.string().optional(),
+    descricao: z.string().max(2000).optional(),
+    valor: z.number().positive().optional().describe('R$'),
+    competencia: z.iso.date().optional().describe('AAAA-MM-DD'),
+    local_prestacao: z.string().optional().describe('Cidade/UF'),
+    servico: z.string().optional().describe('Código escolhido entre as opções devolvidas'),
+    percentual_tributos: z.number().min(0).max(100).optional().describe('Alíquota efetiva do Simples, em %'),
+    iss_retido: z.boolean().optional(),
+    aliquota_iss: z.number().min(2).max(5).optional().describe('Em %, só com iss_retido'),
+    retencao_federal: z.boolean().optional(),
+    nota_substituida: z.string().optional().describe('Chave da nota a corrigir'),
+    motivo_substituicao: z.enum(['rejeitada_pelo_cliente', 'outros']).optional(),
+    justificativa: z.string().max(255).optional(),
+    municipio: z.string().optional().describe('Cidade/UF da empresa; só na primeira nota'),
+    regime: z.enum(['mei', 'me_epp', 'outro']).optional().describe('Só na primeira nota'),
+    inscricao_municipal: z.string().optional().describe('Só na primeira nota'),
+  },
+}, responder(async ({ ambiente, ...respostas }) => {
+  const service = sefin(TipoAmbiente.Producao)
+  const { notas } = await service.listarNotas()
+  const { dps, perguntas, avisos } = await entrevistar(respostas, {
+    doc: titular(), notas, ambiente: AMBIENTES[ambiente], producao: TipoAmbiente.Producao, empresa: buscarEmpresa, cep: buscarCep,
+    servicos: async (municipio, competencia) => (await service.consultarServicos(municipio, competencia)).servicos ?? [],
+  })
+  if (perguntas) return { situacao: 'faltam_respostas', perguntas, avisos, respostasAteAqui: { ambiente, ...respostas } }
+  return { situacao: 'pronta', ...(await guardar(dps, ambiente, notas)), avisos }
 }))
 
 server.registerTool('emitir', {
-  description: 'Emite na SEFIN um rascunho de preparar_copia. Em produção gera nota fiscal REAL, com imposto: só chame depois de o usuário aprovar a prévia deste rascunho. Se falhar ou expirar, repita com o MESMO rascunho: não duplica a nota.',
+  description: 'Emite na SEFIN um rascunho de preparar_nota ou preparar_copia. Em produção gera nota fiscal REAL, com imposto: só chame depois de o usuário aprovar a prévia deste rascunho. Se falhar ou expirar, repita com o MESMO rascunho: não duplica a nota.',
   annotations: { destructiveHint: true, idempotentHint: true },
   inputSchema: { rascunho: z.string().regex(/^\d+$/) },
 }, responder(async ({ rascunho }) => {
@@ -208,7 +259,7 @@ server.registerTool('emitir', {
     chave = (await service.consultarDps(inf.id)).chaveAcesso
   } else {
     if (inf.tipoAmbiente === TipoAmbiente.Producao) {
-      await confirmar(`Emitir nota fiscal REAL de ${reais(inf.valores.vServico)} para ${inf.tomador?.nome ?? 'tomador não informado'}, competência ${inf.dataCompetencia}? Serviço: ${inf.servico.xDescServ}`)
+      await confirmar(`Emitir nota fiscal REAL de ${reais(inf.valores.vServico)} para ${inf.tomador?.nome ?? 'tomador não informado'}, competência ${inf.dataCompetencia}? Serviço: ${inf.servico.xDescServ}${inf.substituicao ? ` ATENÇÃO: cancela e substitui a nota ${inf.substituicao.chSubstda}.` : ''}`)
     }
     inf.dataEmissao = formatDhEmissao(new Date(Date.now() - 60_000))
     const r = await enviar(service, dps)
