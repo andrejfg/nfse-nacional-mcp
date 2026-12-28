@@ -1,0 +1,88 @@
+# nfse-nacional-mcp
+
+Servidor MCP local para trabalhar com a **NFS-e nacional** conversando com o seu assistente:
+listar notas, copiar a do mês passado, emitir e cancelar. Usa o SDK
+[`nfse-nacional`](https://github.com/andrejfg/gerador-nfse-nacional-bun).
+
+O certificado fica na sua máquina e só é usado na conexão com o governo. Os dados das notas
+passam pelo assistente que você usa.
+
+> **Aviso:** nota fiscal tem efeito tributário. Confira a prévia e, na dúvida, fale com o seu
+> contador. O software vem sem garantia (licença MIT) e não tem vínculo com o governo.
+
+## Ferramentas
+
+| Ferramenta | O que faz |
+|---|---|
+| `listar_notas` | Notas emitidas e recebidas, inclusive as feitas no portal, com total e canceladas |
+| `baixar_nota` | XML, PDF e eventos de uma nota |
+| `consultar_municipio` | Adesão, serviços, alíquotas, regimes, benefício e retenções do município |
+| `preparar_copia` | Rascunho e prévia em PDF a partir de uma nota existente. Não emite |
+| `emitir` | Emite um rascunho |
+| `cancelar_nota` | Cancela uma nota |
+
+## Segurança
+
+- **Emitir e cancelar em produção exigem o seu aceite** numa caixa de confirmação do cliente
+  MCP (_elicitation_). O assistente não consegue responder por você. Em cliente sem esse
+  recurso, a operação é recusada.
+- `NFSE_SEM_CONFIRMACAO=1` dispensa a confirmação. A partir daí, só a instrução dada ao
+  assistente impede uma emissão indevida.
+- Repetir `emitir` com o mesmo rascunho não duplica a nota, mesmo se a conexão caiu.
+- `preparar_copia` avisa se o tomador já tem nota no mês.
+
+## Instalação
+
+Requer Node.js 20 ou mais novo, um certificado **A1** (`.pfx`) e município aderente ao Sistema
+Nacional.
+
+```bash
+git clone https://github.com/andrejfg/nfse-nacional-mcp.git
+cd nfse-nacional-mcp
+npm ci
+```
+
+Grave a senha do certificado num arquivo que só você lê (ela não aparece ao digitar):
+
+```bash
+read -rs S; (umask 077; printf %s "$S" > ~/.nfse-senha); unset S
+```
+
+Registre no cliente. No Claude Code:
+
+```bash
+claude mcp add -s user nfse \
+  -e NFSE_CERTIFICADO=/caminho/certificado.pfx \
+  -e NFSE_SENHA_ARQUIVO=$HOME/.nfse-senha \
+  -- node "$PWD/server.mjs"
+```
+
+Nos demais, use o comando `node /caminho/nfse-nacional-mcp/server.mjs` com as mesmas variáveis.
+
+| Variável | Descrição |
+|---|---|
+| `NFSE_CERTIFICADO` | Caminho do `.pfx` |
+| `NFSE_SENHA_ARQUIVO` | Arquivo com a senha |
+| `NFSE_SENHA` | A senha, no lugar do arquivo |
+| `NFSE_PASTA` | Onde gravar rascunhos, XML e PDF (padrão `~/nfse`) |
+| `NFSE_SEM_CONFIRMACAO` | `1` dispensa a confirmação em produção |
+| `PUPPETEER_EXECUTABLE_PATH` | Chrome a usar no PDF, se o baixado não servir (ex.: Linux ARM) |
+
+## Uso
+
+> Copia a nota 12 para este mês e testa em homologação.
+
+O assistente encontra a nota, mostra a prévia e emite em homologação, sem valor fiscal.
+Aprovado o teste, peça a emissão em produção.
+
+## Limitações
+
+- Só cria nota **a partir de outra** já emitida no padrão nacional.
+- Não muda só o valor quando a nota tem retenções ou descontos em reais: recusa e explica.
+- Deduções do layout 1.01 não existem no atual. `camposPerdidos` avisa; confira o imposto.
+
+## Desenvolvimento
+
+`npm test` roda sem certificado e sem rede. Use só dados fictícios em testes e exemplos.
+
+O SDK vem de `vendor/` até a versão com a listagem de notas sair no npm.

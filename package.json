@@ -1,0 +1,26 @@
+{
+  "name": "nfse-nacional-mcp",
+  "version": "0.1.0",
+  "description": "Servidor MCP local para listar, copiar, emitir e cancelar NFS-e nacional",
+  "license": "MIT",
+  "author": "André Felipe Guimarães <andrefg.dev@gmail.com>",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "nfse-nacional-mcp": "server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "nfse-nacional": "file:vendor/nfse-nacional-1.0.0.tgz",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "node-forge": "^1.4.0"
+  }
+}
