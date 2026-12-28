@@ -35,6 +35,8 @@ passam pelo assistente que você usa. Ao criar uma nota do zero, o CNPJ ou o CEP
 
 ## Instalação
 
+### 1. Baixe
+
 Requer Node.js 20 ou mais novo, um certificado **A1** (`.pfx`) e município aderente ao Sistema
 Nacional.
 
@@ -42,15 +44,28 @@ Nacional.
 git clone https://github.com/andrejfg/nfse-nacional-mcp.git
 cd nfse-nacional-mcp
 npm ci
+npx puppeteer browsers install chrome   # só para gerar os PDFs
 ```
 
-Grave a senha do certificado num arquivo que só você lê (ela não aparece ao digitar):
+No Linux ARM não há Chrome do Puppeteer: instale o Chromium do sistema e aponte
+`PUPPETEER_EXECUTABLE_PATH` para ele. Sem navegador, tudo funciona menos o PDF.
+
+### 2. Guarde a senha do certificado
+
+Num arquivo que só você lê. No macOS e no Linux (a senha não aparece ao digitar):
 
 ```bash
 read -rs S; (umask 077; printf %s "$S" > ~/.nfse-senha); unset S
 ```
 
-Registre no cliente. No Claude Code:
+No Windows, crie o arquivo com um editor de texto, só com a senha, dentro da sua pasta de
+usuário. Não envie a senha pelo chat do assistente.
+
+### 3. Registre no seu cliente
+
+Rode os comandos dentro da pasta do projeto e troque o caminho do certificado.
+
+**Claude Code**
 
 ```bash
 claude mcp add -s user nfse \
@@ -59,7 +74,57 @@ claude mcp add -s user nfse \
   -- node "$PWD/server.mjs"
 ```
 
-Nos demais, use o comando `node /caminho/nfse-nacional-mcp/server.mjs` com as mesmas variáveis.
+**Hermes**
+
+```bash
+hermes mcp add nfse --command node \
+  --env NFSE_CERTIFICADO=/caminho/certificado.pfx NFSE_SENHA_ARQUIVO=$HOME/.nfse-senha \
+  --args "$PWD/server.mjs"
+hermes config set mcp_servers.nfse.timeout 600   # tempo para você responder à confirmação
+```
+
+No WhatsApp e no Telegram, a confirmação chega como mensagem: responda `/approve` em até 5
+minutos.
+
+**Claude Desktop, Cursor e outros que usam `mcpServers`**
+
+No Claude Desktop: Configurações → Desenvolvedor → Editar configuração. No Cursor:
+`~/.cursor/mcp.json`. Use caminhos completos (no Windows, com `\\`) e reinicie o aplicativo.
+
+```json
+{
+  "mcpServers": {
+    "nfse": {
+      "command": "node",
+      "args": ["/caminho/nfse-nacional-mcp/server.mjs"],
+      "env": {
+        "NFSE_CERTIFICADO": "/caminho/certificado.pfx",
+        "NFSE_SENHA_ARQUIVO": "/caminho/.nfse-senha"
+      }
+    }
+  }
+}
+```
+
+**Codex**, em `~/.codex/config.toml`
+
+```toml
+[mcp_servers.nfse]
+command = "node"
+args = ["/caminho/nfse-nacional-mcp/server.mjs"]
+env = { NFSE_CERTIFICADO = "/caminho/certificado.pfx", NFSE_SENHA_ARQUIVO = "/caminho/.nfse-senha" }
+```
+
+A instalação foi testada no Claude Code e no Hermes. Se o seu cliente não souber pedir a
+confirmação, listar, preparar e emitir em homologação funcionam, mas emitir e cancelar em
+produção são recusados (veja [Segurança](#segurança)).
+
+### 4. Confira
+
+Peça ao assistente: *"liste minhas notas deste ano"*. É só leitura. Se der erro, a mensagem diz
+o que falta: caminho do certificado, senha ou validade.
+
+### Variáveis
 
 | Variável | Descrição |
 |---|---|
