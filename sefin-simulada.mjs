@@ -13,6 +13,9 @@ let ultima
 let recusar = process.env.SIMULAR_E0120 === '1'
 
 function responder(metodo, path) {
+  if (process.env.SIMULAR_ILEGIVEL === '1' && path.includes('/DFe/0')) {
+    return [200, { LoteDFe: [{ NSU: 1, ChaveAcesso: CHAVE, TipoDocumento: 'NFSE', ArquivoXml: nota }, { NSU: 2, ChaveAcesso: CHAVE, TipoDocumento: 'EVENTO', ArquivoXml: 'bGl4bw==' }] }]
+  }
   if (path.includes('/contribuintes/')) return [404, { StatusProcessamento: 'NENHUM_DOCUMENTO_LOCALIZADO', LoteDFe: [] }]
   if (path.includes('/dps/')) {
     ultima = path.split('/').pop()

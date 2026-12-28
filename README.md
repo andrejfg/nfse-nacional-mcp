@@ -99,5 +99,3 @@ Aprovado o teste, peça a emissão em produção.
 ## Desenvolvimento
 
 `npm test` roda sem certificado e sem rede. Use só dados fictícios em testes e exemplos.
-
-O SDK vem de `vendor/` até a versão com a listagem de notas sair no npm.

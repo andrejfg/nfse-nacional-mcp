@@ -1,6 +1,6 @@
 {
   "name": "nfse-nacional-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Servidor MCP local para criar, copiar, listar, emitir e cancelar NFS-e nacional",
   "license": "MIT",
   "author": "André Felipe Guimarães <andrefg.dev@gmail.com>",
@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "nfse-nacional": "file:vendor/nfse-nacional-1.0.0.tgz",
+    "nfse-nacional": "^1.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

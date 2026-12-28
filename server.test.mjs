@@ -80,6 +80,15 @@ test('homologação não pergunta e contorna a inscrição municipal ausente (E0
   assert.equal(emissoes().length, 2)
 })
 
+test('documento ilegível vira aviso, na lista e na preparação', async () => {
+  const c = await conectar('accept', { SIMULAR_ILEGIVEL: '1' })
+  const lista = await c.chamar('listar_notas', { papel: 'todas' })
+  assert.equal(lista.quantidade, 1)
+  assert.match(lista.aviso, /1 documento\(s\) ilegível/)
+  assert.match((await c.chamar('preparar_nota', {})).avisos.join(), /ilegível/)
+  assert.match((await c.chamar('preparar_copia', { xml, ambiente: 'homologacao' })).jaEmitidasNoMes.aviso, /ilegível/)
+})
+
 test('sem certificado configurado, explica o que falta', async () => {
   const c = await conectar('accept', { NFSE_CERTIFICADO: '' })
   assert.match((await c.chamar('listar_notas', {})).erro, /NFSE_CERTIFICADO/)

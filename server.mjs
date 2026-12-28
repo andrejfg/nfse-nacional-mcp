@@ -34,31 +34,41 @@ function titular() {
 const danfe = new DanfeService()
 const arquivo = (id, ext) => join(PASTA, `${id}.${ext}`)
 
-async function listar({ competencia, papel, ambiente = 'producao' }, lidas) {
+/** Documento ilegível não pode sumir calado: pode ser uma nota do mês ou um cancelamento. */
+async function ler(ambiente) {
+  const { notas, eventos } = await sefin(ambiente).listarNotas()
+  const ilegiveis = notas.filter((n) => !n.nfse).length + eventos.filter((e) => !e.xml).length
+  return {
+    notas: notas.filter((n) => n.nfse),
+    aviso: ilegiveis ? `O governo devolveu ${ilegiveis} documento(s) ilegível(is): pode faltar nota ou haver nota cancelada como válida. Confira no portal.` : undefined,
+  }
+}
+
+function filtrar(notas, { competencia, papel }) {
   const doc = titular()
-  const notas = lidas ?? (await sefin(AMBIENTES[ambiente]).listarNotas()).notas
   return notas.map((n) => resumir(n, doc)).filter((n) => (!competencia || n.competencia?.startsWith(competencia)) && (papel === 'todas' || n.papel === papel))
 }
 
 /** Notas válidas já emitidas para o mesmo tomador no mês. Falhar aqui não impede a prévia. */
-async function repetidas(inf, lidas) {
+async function repetidas(inf, lido) {
   try {
     const doc = inf.tomador?.cnpj ?? inf.tomador?.cpf
-    const notas = await listar({ competencia: inf.dataCompetencia.slice(0, 7), papel: 'emitida' }, lidas)
-    return notas.filter((n) => !n.cancelada && n.docTomador === doc).map(({ chave, numero, competencia, valor }) => ({ chave, numero, competencia, valor }))
+    const { notas, aviso } = lido ?? await ler(TipoAmbiente.Producao)
+    const doMes = filtrar(notas, { competencia: inf.dataCompetencia.slice(0, 7), papel: 'emitida' }).filter((n) => !n.cancelada && n.docTomador === doc).map(({ chave, numero, competencia, valor }) => ({ chave, numero, competencia, valor }))
+    return aviso ? { notas: doMes, aviso } : doMes
   } catch (e) {
     return `Não foi possível conferir: ${e.message}`
   }
 }
 
 /** Grava o rascunho e devolve o que o usuário precisa conferir. */
-async function guardar(dps, ambiente, lidas) {
+async function guardar(dps, ambiente, lido) {
   const rascunho = dps.infDps.numeroDps
   writeFileSync(arquivo(rascunho, 'json'), JSON.stringify(dps))
   const { prestador, tomador, servico, valores, tributacao, ibsCbs, substituicao, dataCompetencia } = dps.infDps
   return {
     rascunho, ambiente, dataCompetencia, prestador, tomador, servico, valores, tributacao, ibsCbs, substituicao,
-    jaEmitidasNoMes: await repetidas(dps.infDps, lidas),
+    jaEmitidasNoMes: await repetidas(dps.infDps, lido),
     previa: await pdf(arquivo(rascunho, 'previa.pdf'), () => danfe.previewFromDps(dps.infDps, { format: DanfePreviewFormat.Pdf })),
   }
 }
@@ -113,7 +123,7 @@ const responder = (fn) => async (args) => {
 const chaveNota = z.string().regex(/^\d{7}[0-9A-Z]{43}$/).describe('Chave de acesso da nota (50 posições)')
 const ambienteNota = z.enum(['homologacao', 'producao']).describe('homologacao = teste sem valor fiscal; producao = nota real')
 
-const server = new McpServer({ name: 'nfse-nacional', version: '0.2.0' }, {
+const server = new McpServer({ name: 'nfse-nacional', version: '0.2.1' }, {
   instructions: `Notas fiscais de serviço do Brasil. Nota igual a uma anterior: preparar_copia. Nota nova, ou pedido vago como "quero emitir uma nota": preparar_nota, já na primeira mensagem, mesmo sem dados. Teste em homologacao antes de producao, salvo pedido em contrário.`,
 })
 
@@ -126,10 +136,11 @@ server.registerTool('listar_notas', {
     ambiente: ambienteNota.default('producao'),
   },
 }, responder(async (args) => {
-  const notas = await listar(args)
+  const { notas: todas, aviso } = await ler(AMBIENTES[args.ambiente])
+  const notas = filtrar(todas, args)
   const validas = notas.filter((n) => !n.cancelada)
   return {
-    quantidade: notas.length, canceladas: notas.length - validas.length,
+    aviso, quantidade: notas.length, canceladas: notas.length - validas.length,
     totalValidas: Number(validas.reduce((t, n) => t + (n.valor ?? 0), 0).toFixed(2)), notas,
   }
 }))
@@ -234,13 +245,14 @@ Como conduzir:
   },
 }, responder(async ({ ambiente, ...respostas }) => {
   const service = sefin(TipoAmbiente.Producao)
-  const { notas } = await service.listarNotas()
+  const lido = await ler(TipoAmbiente.Producao)
   const { dps, perguntas, avisos } = await entrevistar(respostas, {
-    doc: titular(), notas, ambiente: AMBIENTES[ambiente], producao: TipoAmbiente.Producao, empresa: buscarEmpresa, cep: buscarCep,
+    doc: titular(), notas: lido.notas, ambiente: AMBIENTES[ambiente], producao: TipoAmbiente.Producao, empresa: buscarEmpresa, cep: buscarCep,
     servicos: async (municipio, competencia) => (await service.consultarServicos(municipio, competencia)).servicos ?? [],
   })
+  if (lido.aviso) avisos.push(lido.aviso)
   if (perguntas) return { situacao: 'faltam_respostas', perguntas, avisos, respostasAteAqui: { ambiente, ...respostas } }
-  return { situacao: 'pronta', ...(await guardar(dps, ambiente, notas)), avisos }
+  return { situacao: 'pronta', ...(await guardar(dps, ambiente, lido)), avisos }
 }))
 
 server.registerTool('emitir', {
